@@ -128,3 +128,40 @@ describe('custo gerencial (mesmos casos do teste SQL)', () => {
     expect(describeRule(RULE_V1)).toBe('(produtos + IPI) ÷ quantidade')
   })
 })
+
+import { payablesFromNfe } from './nfe'
+describe('parseNfe — cobrança (duplicatas)', () => {
+  const COBR = '<cobr><fat><nFat>147772</nFat><vOrig>1689.51</vOrig><vDesc>0.00</vDesc><vLiq>1689.51</vLiq></fat>'
+    + '<dup><nDup>001</nDup><dVenc>2026-10-03</dVenc><vDup>563.17</vDup></dup>'
+    + '<dup><nDup>002</nDup><dVenc>2026-11-02</dVenc><vDup>563.17</vDup></dup>'
+    + '<dup><nDup>003</nDup><dVenc>2026-12-02</dVenc><vDup>563.17</vDup></dup></cobr>'
+    + '<pag><detPag><tPag>15</tPag><vPag>1689.51</vPag></detPag></pag>'
+  const withCobr = normalXml.replace('</total>', `</total>${COBR}`)
+
+  it('lê fatura, parcelas e forma de pagamento', () => {
+    const r = parseNfe(withCobr)
+    expect(r.billing.invoice_doc).toBe('147772')
+    expect(r.billing.payment_methods).toEqual(['15'])
+    expect(r.billing.installments).toEqual([
+      { installment_no: 1, document: '147772-001', due_date: '2026-10-03', amount: '563.17' },
+      { installment_no: 2, document: '147772-002', due_date: '2026-11-02', amount: '563.17' },
+      { installment_no: 3, document: '147772-003', due_date: '2026-12-02', amount: '563.17' },
+    ])
+    expect(payablesFromNfe(r)).toHaveLength(3)
+  })
+
+  it('avisa quando as parcelas não somam o valor da fatura', () => {
+    const r = parseNfe(withCobr.replace('<vDup>563.17</vDup></dup></cobr>', '<vDup>500.00</vDup></dup></cobr>'))
+    expect(r.warnings.some((w) => w.includes('soma das duplicatas'))).toBe(true)
+  })
+
+  it('sem duplicatas: um título do valor da nota para conferir; sem pagamento (90) não gera título', () => {
+    const r = parseNfe(normalXml)
+    expect(r.billing.installments).toEqual([])
+    const t = payablesFromNfe(r)
+    expect(t).toHaveLength(1)
+    expect(t[0]).toMatchObject({ amount: '1689.51', installment_no: 1 })
+    expect(t[0].notes).toMatch(/sem duplicatas/)
+    expect(payablesFromNfe({ ...r, billing: { ...r.billing, payment_methods: ['90'] } })).toEqual([])
+  })
+})

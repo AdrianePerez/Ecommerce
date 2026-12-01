@@ -17,6 +17,7 @@ vi.mock('./api', () => ({
   importInvoice: vi.fn(),
   duplicateIdFromError: vi.fn(() => null),
 }))
+vi.mock('@/modules/finance/api', () => ({ createInvoicePayables: vi.fn(async () => 1) }))
 
 const RULE = { id: 'r1', version: 1, name: 'v1', include_ipi: true, include_freight: false, include_insurance: false,
   include_other: false, include_st: false, subtract_discount: false, is_active: true, notes: null, created_at: '' }
@@ -69,6 +70,10 @@ describe('tela de importação', () => {
     expect(payload.items[1]).toMatchObject({ action: 'create', product_id: null, conversion_factor: 12 })
     expect(api.uploadXml).toHaveBeenCalledWith('42260912345678000199550010000123451000012341', normalXml)
     expect(await screen.findByText(/Nota gravada/)).toBeInTheDocument()
+    // títulos a pagar: nota sem duplicatas → um título do valor da nota, para conferir
+    const fin = await import('@/modules/finance/api')
+    expect(vi.mocked(fin.createInvoicePayables)).toHaveBeenCalledWith('inv-1', [expect.objectContaining({ amount: '1689.51', installment_no: 1 })])
+    expect(await screen.findByText(/1 título a pagar lançado/)).toBeInTheDocument()
   })
 
   it('nota já importada não pode ser gravada de novo', async () => {

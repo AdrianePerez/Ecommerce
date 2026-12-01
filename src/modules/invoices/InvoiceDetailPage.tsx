@@ -10,6 +10,7 @@ import { friendlyDbError } from '@/lib/supabase'
 import type { MatchMethod } from '@/lib/database.types'
 import { getInvoice, getInvoiceMonitor, listInvoiceItems, relinkItem, xmlDownloadUrl, type InvoiceItemRow } from './api'
 import { ProductPicker } from './ProductPicker'
+import { fmtDay, listInvoicePayables, STATUS_LABEL } from '@/modules/finance/api'
 
 const METHOD_LABEL: Record<MatchMethod, string> = {
   ean: 'Pelo EAN', supplier_sku: 'Pelo código do fornecedor', manual: 'Manual', novo: 'Novo cadastro', ignorado: 'Ignorado',
@@ -139,6 +140,8 @@ export function InvoiceDetailPage() {
         )}
       </div>
 
+      <InvoicePayables invoiceId={id!} />
+
       <ProductPicker
         open={!!relinking}
         onClose={() => setRelinking(null)}
@@ -157,5 +160,28 @@ function Info({ label, value, className }: { label: string; value: React.ReactNo
       <dt className="text-xs text-muted">{label}</dt>
       <dd className="tabular mt-0.5">{value}</dd>
     </div>
+  )
+}
+
+/** Títulos a pagar desta nota (duplicatas) e a situação de cada um. */
+function InvoicePayables({ invoiceId }: { invoiceId: string }) {
+  const q = useQuery({ queryKey: ['payables', 'invoice', invoiceId], queryFn: () => listInvoicePayables(invoiceId) })
+  if (q.isPending || q.isError) return null
+  return (
+    <Card className="mt-4" title="Títulos a pagar" actions={<Link to="/financeiro" className="text-xs text-accent hover:underline">abrir Financeiro</Link>}>
+      {!q.data.length ? <p className="text-sm text-muted">Nenhum título lançado para esta nota. Use “Buscar títulos das notas” no Financeiro.</p> : (
+        <ul className="flex flex-col divide-y divide-line text-sm">
+          {q.data.map((p) => (
+            <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 py-1.5">
+              <span className="w-24 tabular">{fmtDay(p.due_date)}</span>
+              <span className="w-32 font-mono text-xs text-muted">{p.document ?? '—'}</span>
+              <span className="w-28 tabular font-medium">{formatBRL(p.amount)}</span>
+              <Badge tone={p.status === 'pago' ? 'good' : p.status === 'vencido' ? 'bad' : p.status === 'parcial' ? 'warn' : 'neutral'}>{STATUS_LABEL[p.status]}</Badge>
+              {p.paid_amount > 0 && <span className="text-xs text-muted">{p.partner_names ? `pago por ${p.partner_names}` : 'pago pela empresa'}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
   )
 }

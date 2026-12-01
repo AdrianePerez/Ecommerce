@@ -97,7 +97,7 @@ export function PageHeader({ title, description, actions }: { title: string; des
   )
 }
 
-export function Card({ title, actions, children, className }: { title?: string; actions?: ReactNode; children: ReactNode; className?: string }) {
+export function Card({ title, actions, children, className }: { title?: ReactNode; actions?: ReactNode; children: ReactNode; className?: string }) {
   return (
     <section className={clsx('rounded-lg border border-line bg-surface', className)}>
       {(title || actions) && (

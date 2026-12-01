@@ -53,7 +53,11 @@ export type NfeInvoice = {
   protocol_message: string | null
 }
 
-export type ParsedNfe = { invoice: NfeInvoice; items: NfeItem[]; warnings: string[] }
+/** Cobrança da nota (grupo cobr): fatura e duplicatas; forma de pagamento (grupo pag). */
+export type NfeInstallment = { installment_no: number; document: string; due_date: string; amount: string }
+export type NfeBilling = { invoice_doc: string | null; installments: NfeInstallment[]; payment_methods: string[] }
+
+export type ParsedNfe = { invoice: NfeInvoice; items: NfeItem[]; warnings: string[]; billing: NfeBilling }
 
 export class NfeError extends Error {}
 
@@ -222,7 +226,52 @@ export function parseNfe(xmlText: string): ParsedNfe {
   if (!sumProducts.equals(invoice.totals.products))
     warnings.push(`A soma dos itens (${sumProducts.toFixed(2)}) é diferente do total de produtos da nota (${new Decimal(invoice.totals.products).toFixed(2)}).`)
 
-  return { invoice, items, warnings }
+  // Cobrança: <cobr><fat><nFat/></fat><dup><nDup/><dVenc/><vDup/></dup>…</cobr>; <pag><detPag><tPag/>
+  const cobr = child(infNFe, 'cobr')
+  const invoice_doc = txt(child(cobr, 'fat'), 'nFat') || null
+  const installments: NfeInstallment[] = all(cobr, 'dup').map((d, i) => {
+    const nDup = txt(d, 'nDup')
+    const due = txt(d, 'dVenc')
+    return {
+      installment_no: i + 1,
+      document: `${invoice_doc ?? invoice.number}-${nDup || String(i + 1).padStart(3, '0')}`.slice(0, 60),
+      due_date: /^\d{4}-\d{2}-\d{2}$/.test(due) ? due : invoice.issued_at.slice(0, 10),
+      amount: dec(txt(d, 'vDup')),
+    }
+  }).filter((d) => new Decimal(d.amount).gt(0))
+  const payment_methods = all(child(infNFe, 'pag'), 'tPag').map((t) => t.textContent?.trim() ?? '').filter(Boolean)
+  if (installments.length) {
+    const sumDup = installments.reduce((a, d) => a.plus(d.amount), new Decimal(0))
+    const liq = txt(child(cobr, 'fat'), 'vLiq')
+    const ref = new Decimal(liq ? dec(liq) : invoice.totals.invoice)
+    if (!sumDup.equals(ref)) warnings.push(`A soma das duplicatas (${sumDup.toFixed(2)}) é diferente do valor ${liq ? 'líquido da fatura' : 'da nota'} (${ref.toFixed(2)}).`)
+  }
+
+  return { invoice, items, warnings, billing: { invoice_doc, installments, payment_methods } }
+}
+
+const PAYMENT_LABEL: Record<string, string> = {
+  '01': 'dinheiro', '02': 'cheque', '03': 'cartão de crédito', '04': 'cartão de débito', '05': 'crédito loja',
+  '15': 'boleto', '16': 'depósito', '17': 'PIX', '18': 'transferência', '90': 'sem pagamento', '99': 'outros',
+}
+export const paymentLabel = (code: string) => PAYMENT_LABEL[code] ?? `forma ${code}`
+
+/**
+ * Títulos a pagar de uma nota: as duplicatas; sem duplicatas, um título do valor da nota
+ * vencendo na emissão (para conferir). "Sem pagamento" (bonificação/remessa) não gera título.
+ */
+export function payablesFromNfe(p: Pick<ParsedNfe, 'invoice' | 'billing'>): { installment_no: number; document: string; due_date: string; amount: string; notes?: string }[] {
+  if (p.billing.installments.length) return p.billing.installments
+  const methods = p.billing.payment_methods
+  if (methods.length && methods.every((m) => m === '90')) return []
+  if (new Decimal(p.invoice.totals.invoice).lte(0)) return []
+  return [{
+    installment_no: 1,
+    document: p.billing.invoice_doc ?? p.invoice.number,
+    due_date: p.invoice.issued_at.slice(0, 10),
+    amount: p.invoice.totals.invoice,
+    notes: `Nota sem duplicatas${methods.length ? ` (pagamento: ${methods.map(paymentLabel).join(', ')})` : ''} — confira o vencimento.`,
+  }]
 }
 
 // ---------------------------------------------------------------------

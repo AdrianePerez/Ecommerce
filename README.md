@@ -69,6 +69,7 @@ As migrações ficam em `supabase/migrations/` e são aplicadas em ordem:
 16. `20261105090000_product_last_purchase.sql` + `…090100_product_last_purchase_privileges.sql` — view `product_last_purchase` (último preço de compra + IPI por unidade).
 17. `20261127090000_sales.sql` + `…090100_sales_privileges.sql` — vendas importadas dos marketplaces (`sales`, `sales_imports`, `import_sales`, `link_sales_sku`).
 18. `20261127100000_sales_match_ean_prefix.sql` + `…100100_sales_match_ean_prefix_privileges.sql` — SKU que começa com o EAN (ex.: `EAN-AZ`) liga pelo EAN; `rematch_sales` revisa vendas sem produto.
+19. `20261201090000_finance.sql` + `…090100_finance_privileges.sql` — Financeiro: contas a pagar (duplicatas da NF-e e manuais), pagamentos (empresa ou sócio) e conta corrente dos sócios.
 
 ### Edge Functions
 

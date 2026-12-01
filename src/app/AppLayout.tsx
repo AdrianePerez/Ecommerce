@@ -25,7 +25,7 @@ export const NAV: NavItem[] = [
   { to: '/precificacao', label: 'Precificação', icon: Calculator },
   { to: '/vitrine', label: 'Vitrine de anúncios', icon: Store },
   { to: '/vendas', label: 'Vendas', icon: TrendingUp },
-  { to: '/financeiro', label: 'Financeiro', icon: CalendarDays, phase: 6 },
+  { to: '/financeiro', label: 'Financeiro', icon: CalendarDays },
   { to: '/configuracoes', label: 'Configurações', icon: Settings },
 ]
 

@@ -4,7 +4,8 @@ import { useEffect, useRef, useState, type DragEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Badge, Button, Card, ErrorState, Input, PageHeader, Spinner, cn } from '@/components/ui'
 import { useToast } from '@/components/ui/toast'
-import { NfeError, parseNfe, sha256Hex, type NfeItem, type ParsedNfe } from '@/lib/domain/nfe'
+import { NfeError, parseNfe, payablesFromNfe, sha256Hex, type NfeItem, type ParsedNfe } from '@/lib/domain/nfe'
+import { createInvoicePayables } from '@/modules/finance/api'
 import { describeRule, unitCost, type CostRule } from '@/lib/domain/cost'
 import { formatBRL, formatCnpj, formatDateTime, formatNumber } from '@/lib/format'
 import { friendlyDbError } from '@/lib/supabase'
@@ -190,6 +191,10 @@ function EntryCard({
       const path = await uploadXml(inv.access_key, entry.xmlText)
       const sha = await sha256Hex(entry.xmlText)
       const id = await importInvoice(buildPayload(parsed, decisions, { path, sha256: sha }))
+      // títulos a pagar (duplicatas) — falha aqui não desfaz a nota; dá para buscar depois no Financeiro
+      let titles = 0
+      try { titles = await createInvoicePayables(id, payablesFromNfe(parsed)) }
+      catch { toast('Nota gravada, mas os títulos a pagar não foram lançados. Use "Buscar títulos das notas" no Financeiro.', 'bad') }
       if (receivedNow) {
         try { await setInvoiceReceived(id, new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })) }
         catch { toast('Nota gravada, mas não foi possível marcar como recebida. Marque na lista de entradas.', 'bad') }
@@ -200,7 +205,8 @@ function EntryCard({
       qc.invalidateQueries({ queryKey: ['products'] })
       qc.invalidateQueries({ queryKey: ['dashboard'] })
       qc.invalidateQueries({ queryKey: ['suppliers'] })
-      toast(`NF-e ${inv.number} gravada.`)
+      qc.invalidateQueries({ queryKey: ['payables'] })
+      toast(`NF-e ${inv.number} gravada.${titles ? ` ${titles} ${titles === 1 ? 'título a pagar lançado' : 'títulos a pagar lançados'} no Financeiro.` : ''}`)
     } catch (e) {
       const dup = duplicateIdFromError(e)
       onChange({ state: 'conferencia', duplicateOf: dup ?? entry.duplicateOf, error: friendlyDbError(e as Error) })

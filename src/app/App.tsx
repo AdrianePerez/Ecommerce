@@ -3,6 +3,7 @@ import { PricingPage } from '@/modules/pricing/PricingPage'
 import { ShowcasePage } from '@/modules/showcase/ShowcasePage'
 import { LabelsPrintPage } from '@/modules/labels/LabelsPrintPage'
 import { SalesPage } from '@/modules/sales/SalesPage'
+import { FinancePage } from '@/modules/finance/FinancePage'
 import { ListingsPage } from '@/modules/listings/ListingsPage'
 import { ListingEditPage } from '@/modules/listings/ListingEditPage'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -91,6 +92,7 @@ export default function App() {
                 <Route path="precificacao" element={<PricingPage />} />
                 <Route path="vitrine" element={<ShowcasePage />} />
                 <Route path="vendas" element={<SalesPage />} />
+                <Route path="financeiro" element={<FinancePage />} />
                 <Route path="configuracoes" element={<SettingsPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Route>
