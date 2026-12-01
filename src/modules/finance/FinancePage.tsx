@@ -262,7 +262,7 @@ function PayModal({ items, partners, onClose, onDone }: { items: Payable[] | nul
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    if (items) { setDate(todayBR()); setDateMode('vencimento'); setAmount(single ? moneyInput(single.balance) : ''); setPayer('empresa'); setMethod('Boleto'); setNotes(''); setError(null) }
+    if (items) { setDate(items.length === 1 ? paidOnDue(items[0].due_date) : todayBR()); setDateMode('vencimento'); setAmount(single ? moneyInput(single.balance) : ''); setPayer('empresa'); setMethod('Boleto'); setNotes(''); setError(null) }
   }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
   const total = (items ?? []).reduce((a, p) => a + p.balance, 0)
   const run = useMutation({
@@ -295,7 +295,8 @@ function PayModal({ items, partners, onClose, onDone }: { items: Payable[] | nul
         )}
         <div className="grid gap-3 sm:grid-cols-2">
           {single ? (
-            <Field label="Data do pagamento" htmlFor="pay_date"><Input id="pay_date" type="date" max={todayBR()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+            <Field label="Data do pagamento" htmlFor="pay_date" hint={date === single.due_date ? 'Data do vencimento — troque se pagou em outro dia' : undefined}>
+              <Input id="pay_date" type="date" max={todayBR()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
           ) : (
             <fieldset className="flex flex-col gap-1.5">
               <legend className="mb-1 text-sm font-medium">Data do pagamento</legend>
