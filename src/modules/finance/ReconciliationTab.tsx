@@ -229,9 +229,9 @@ function describeSuggestion(s: Suggestion) {
   if (s.kind === 'pagamento_titulo') {
     const p = s.payable
     return <>Pagou <strong>{p.supplier_trade_name || p.supplier_name || p.description}</strong>{p.invoice_number ? ` · NF ${p.invoice_number}` : ''}
-      {p.installment_count && p.installment_count > 1 ? ` parc. ${p.installment_no}/${p.installment_count}` : ''} · vence {fmtDay(p.due_date)}</>
+      {p.installment_count && p.installment_count > 1 ? ` parc. ${p.installment_no}/${p.installment_count}` : ''} · <strong>{formatBRL(p.balance)}</strong> · vence {fmtDay(p.due_date)}</>
   }
-  if (s.kind === 'baixa_existente') return <>É a baixa já lançada de <strong>{s.payment.supplier ?? s.payment.description}</strong> em {fmtDay(s.payment.paid_on)}</>
+  if (s.kind === 'baixa_existente') return <>É a baixa já lançada de <strong>{s.payment.supplier ?? s.payment.description}</strong> · <strong>{formatBRL(s.payment.amount)}</strong> em {fmtDay(s.payment.paid_on)}</>
   return <>{s.kind === 'devolucao_socio' ? 'Devolução para' : 'Aporte de'} <strong>{s.partner.name}</strong>{s.kind === 'devolucao_socio' ? ` (deve ${formatBRL(s.partner.balance)})` : ''}</>
 }
 
@@ -239,9 +239,9 @@ function describeSuggestion(s: Suggestion) {
 function shortSuggestion(s: Suggestion) {
   if (s.kind === 'pagamento_titulo') {
     const p = s.payable
-    return `${p.installment_count && p.installment_count > 1 ? `parc. ${p.installment_no}/${p.installment_count}` : p.supplier_trade_name || p.supplier_name || p.description}, vence ${fmtDay(p.due_date).slice(0, 5)}`
+    return `${p.installment_count && p.installment_count > 1 ? `parc. ${p.installment_no}/${p.installment_count}` : p.supplier_trade_name || p.supplier_name || p.description}, ${formatBRL(p.balance)}, vence ${fmtDay(p.due_date).slice(0, 5)}`
   }
-  if (s.kind === 'baixa_existente') return `baixa de ${fmtDay(s.payment.paid_on).slice(0, 5)}`
+  if (s.kind === 'baixa_existente') return `baixa de ${formatBRL(s.payment.amount)} em ${fmtDay(s.payment.paid_on).slice(0, 5)}`
   return `${s.kind === 'devolucao_socio' ? 'devolução' : 'aporte'} ${s.partner.name}`
 }
 
