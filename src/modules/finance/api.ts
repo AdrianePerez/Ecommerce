@@ -1,5 +1,7 @@
 import { supabase } from '@/lib/supabase'
 import { parseNfe, payablesFromNfe } from '@/lib/domain/nfe'
+import type { BankCategory, BankRow } from './bankStatement'
+import type { CompanyPayment } from './reconcile'
 
 export type PayableStatus = 'aberto' | 'parcial' | 'vencido' | 'pago' | 'cancelado'
 export const STATUS_LABEL: Record<PayableStatus, string> = { aberto: 'A vencer', parcial: 'Pago em parte', vencido: 'Vencido', pago: 'Pago', cancelado: 'Cancelado' }
@@ -167,4 +169,61 @@ export async function backfillPayables(paidBefore: string | null, onProgress?: (
   }
   onProgress?.(list.length, list.length)
   return r
+}
+
+// ---- conciliação bancária ----
+
+export type BankAccount = { id: string; name: string }
+export type LinkKind = 'pagamento_titulo' | 'baixa_existente' | 'despesa' | 'devolucao_socio' | 'aporte_socio' | 'automatico' | 'ignorado'
+export type BankTx = {
+  id: string; account_id: string; posted_on: string; seq: number; description: string; reference: string | null
+  amount: number; balance_after: number | null; category: BankCategory; status: 'pendente' | 'conciliado' | 'ignorado'
+  link_kind: LinkKind | null; payment_id: string | null; partner_movement_id: string | null; payable_id: string | null; notes: string | null
+}
+
+export async function listBankAccounts(): Promise<BankAccount[]> {
+  const { data, error } = await supabase.from('bank_accounts').select('id, name').order('name')
+  if (error) throw error
+  return data ?? []
+}
+export async function listBankTransactions(accountId: string): Promise<BankTx[]> {
+  const out: BankTx[] = []
+  for (let from = 0; from < 50000; from += 1000) {
+    const { data, error } = await supabase.from('bank_transactions')
+      .select('id, account_id, posted_on, seq, description, reference, amount, balance_after, category, status, link_kind, payment_id, partner_movement_id, payable_id, notes')
+      .eq('account_id', accountId).order('posted_on').order('seq').range(from, from + 999)
+    if (error) throw error
+    out.push(...(data ?? []).map((r) => ({ ...r, amount: Number(r.amount), balance_after: r.balance_after === null ? null : Number(r.balance_after) }) as BankTx))
+    if ((data ?? []).length < 1000) break
+  }
+  return out
+}
+export async function importBankStatement(accountId: string, rows: BankRow[]): Promise<{ novos: number; repetidos: number; pendentes: number }> {
+  const { data, error } = await supabase.rpc('import_bank_statement', { p_account_id: accountId, p_rows: rows })
+  if (error) throw error
+  return data as { novos: number; repetidos: number; pendentes: number }
+}
+export async function reconcile(txId: string, kind: LinkKind, o: { payableId?: string; paymentId?: string; partnerId?: string; description?: string; supplierId?: string | null; notes?: string } = {}) {
+  const { error } = await supabase.rpc('reconcile_bank_transaction', {
+    p_tx: txId, p_kind: kind, p_payable_id: o.payableId ?? null, p_payment_id: o.paymentId ?? null, p_partner_id: o.partnerId ?? null,
+    p_description: o.description ?? null, p_supplier_id: o.supplierId ?? null, p_notes: o.notes ?? null,
+  })
+  if (error) throw error
+}
+export async function unreconcile(txId: string) {
+  const { error } = await supabase.rpc('unreconcile_bank_transaction', { p_tx: txId })
+  if (error) throw error
+}
+/** Baixas feitas pela empresa (para ligar ao extrato e achar baixas sem saída). */
+export async function listCompanyPayments(): Promise<CompanyPayment[]> {
+  const { data, error } = await supabase.from('payments')
+    .select('id, payable_id, paid_on, amount, payable:payables(description, document, supplier:suppliers(name, trade_name))')
+    .eq('payer', 'empresa').order('paid_on', { ascending: false }).limit(5000)
+  if (error) throw error
+  type Row = { id: string; payable_id: string; paid_on: string; amount: number; payable: { description: string; document: string | null; supplier: { name: string; trade_name: string | null } | null } | null }
+  return ((data ?? []) as unknown as Row[]).map((r) => ({
+    id: r.id, payable_id: r.payable_id, paid_on: r.paid_on, amount: Number(r.amount),
+    description: [r.payable?.description, r.payable?.document].filter(Boolean).join(' · '),
+    supplier: r.payable?.supplier?.trade_name || r.payable?.supplier?.name || null,
+  }))
 }

@@ -15,18 +15,19 @@ import {
   type Partner, type Payable, type PayableStatus,
 } from './api'
 import { moneyInput, parseMoney } from './money'
+import { ReconciliationTab } from './ReconciliationTab'
 
 export function FinancePage() {
   return <RestoreFilters storageKey="financeiro"><Finance /></RestoreFilters>
 }
 
-const TABS = [['contas', 'Contas a pagar'], ['socios', 'Sócios']] as const
+const TABS = [['contas', 'Contas a pagar'], ['conciliacao', 'Conciliação'], ['socios', 'Sócios']] as const
 const STATUS_TONE: Record<PayableStatus, 'neutral' | 'good' | 'warn' | 'bad' | 'accent'> = { aberto: 'neutral', parcial: 'warn', vencido: 'bad', pago: 'good', cancelado: 'neutral' }
 
 function Finance() {
   const [params, setParams] = useSearchParams()
   useEffect(() => { saveFilters('financeiro', params) }, [params])
-  const tab = params.get('aba') === 'socios' ? 'socios' : 'contas'
+  const tab = (['socios', 'conciliacao'] as const).find((t) => t === params.get('aba')) ?? 'contas'
   const set = (patch: Record<string, string>) => setParams((p) => {
     const n = new URLSearchParams(p)
     for (const [k, v] of Object.entries(patch)) { if (v) n.set(k, v); else n.delete(k) }
@@ -42,7 +43,9 @@ function Finance() {
             className={clsx('-mb-px border-b-2 px-3 py-2 text-sm', tab === k ? 'border-accent font-medium text-ink' : 'border-transparent text-muted hover:text-ink')}>{l}</button>
         ))}
       </div>
-      {tab === 'contas' ? <PayablesTab params={params} set={set} /> : <PartnersTab />}
+      {tab === 'contas' ? <PayablesTab params={params} set={set} />
+        : tab === 'conciliacao' ? <ReconciliationTab month={params.get('mes') ?? ''} setMonth={(m) => set({ mes: m })} view={params.get('conc') ?? ''} setView={(v) => set({ conc: v })} />
+          : <PartnersTab />}
     </div>
   )
 }
