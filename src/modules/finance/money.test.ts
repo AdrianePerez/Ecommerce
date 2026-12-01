@@ -16,3 +16,11 @@ describe('valores e datas do financeiro', () => {
     expect(daysBetween('2026-11-30', '2026-12-02')).toBe(2)
   })
 })
+
+import { paidOnDue } from './api'
+describe('pagamento no vencimento', () => {
+  it('usa o vencimento; se ainda não venceu, hoje', () => {
+    expect(paidOnDue('2026-02-07', '2026-12-01')).toBe('2026-02-07')
+    expect(paidOnDue('2026-12-10', '2026-12-01')).toBe('2026-12-01')
+  })
+})

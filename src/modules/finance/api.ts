@@ -36,6 +36,8 @@ const num = <T extends Record<string, unknown>>(r: T, keys: (keyof T)[]) => { fo
 
 /** Hoje no horário de Brasília (AAAA-MM-DD). */
 export const todayBR = () => new Date().toLocaleDateString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+/** Data do pagamento "no vencimento": a do vencimento, ou hoje se o vencimento ainda não chegou. */
+export const paidOnDue = (due: string, today = todayBR()) => (due > today ? today : due)
 /** Data sem horário (AAAA-MM-DD) → DD/MM/AAAA, sem fuso. */
 export const fmtDay = (d: string | null | undefined) => (d ? d.slice(0, 10).split('-').reverse().join('/') : '—')
 export const daysBetween = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86400_000)
@@ -65,8 +67,9 @@ export async function listPayments(payableId: string): Promise<Payment[]> {
 
 export type PayInput = { paid_on: string; payer: 'empresa' | 'socio'; partner_id: string | null; method: string | null; notes: string | null }
 /** Paga um ou vários títulos (cada um pelo valor informado). */
-export async function pay(items: { payable_id: string; amount: number }[], input: PayInput) {
-  const rows = items.map((i) => ({ ...input, payable_id: i.payable_id, amount: i.amount, partner_id: input.payer === 'socio' ? input.partner_id : null }))
+/** Paga um ou vários títulos; cada item pode ter a sua data (ex.: a do vencimento). */
+export async function pay(items: { payable_id: string; amount: number; paid_on?: string }[], input: PayInput) {
+  const rows = items.map((i) => ({ ...input, paid_on: i.paid_on ?? input.paid_on, payable_id: i.payable_id, amount: i.amount, partner_id: input.payer === 'socio' ? input.partner_id : null }))
   const { error } = await supabase.from('payments').insert(rows)
   if (error) throw error
 }

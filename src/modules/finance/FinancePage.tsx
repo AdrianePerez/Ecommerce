@@ -11,7 +11,7 @@ import { friendlyDbError } from '@/lib/supabase'
 import { listSuppliers } from '@/modules/settings/api'
 import {
   STATUS_LABEL, addMovement, backfillPayables, createManualPayables, createPartner, daysBetween, deleteMovement, fmtDay, invoicesWithoutPayables,
-  listMovements, listPartners, listPayables, listPayments, pay, setPartnerActive, todayBR, undoPayment, updatePayable,
+  listMovements, listPartners, listPayables, listPayments, paidOnDue, pay, setPartnerActive, todayBR, undoPayment, updatePayable,
   type Partner, type Payable, type PayableStatus,
 } from './api'
 import { moneyInput, parseMoney } from './money'
@@ -255,13 +255,14 @@ function PayModal({ items, partners, onClose, onDone }: { items: Payable[] | nul
   const toast = useToast()
   const single = items?.length === 1 ? items[0] : null
   const [date, setDate] = useState(todayBR())
+  const [dateMode, setDateMode] = useState<'vencimento' | 'mesma'>('vencimento')
   const [amount, setAmount] = useState('')
   const [payer, setPayer] = useState('empresa')
   const [method, setMethod] = useState('Boleto')
   const [notes, setNotes] = useState('')
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    if (items) { setDate(todayBR()); setAmount(single ? moneyInput(single.balance) : ''); setPayer('empresa'); setMethod('Boleto'); setNotes(''); setError(null) }
+    if (items) { setDate(todayBR()); setDateMode('vencimento'); setAmount(single ? moneyInput(single.balance) : ''); setPayer('empresa'); setMethod('Boleto'); setNotes(''); setError(null) }
   }, [items]) // eslint-disable-line react-hooks/exhaustive-deps
   const total = (items ?? []).reduce((a, p) => a + p.balance, 0)
   const run = useMutation({
@@ -269,9 +270,10 @@ function PayModal({ items, partners, onClose, onDone }: { items: Payable[] | nul
       const value = single ? parseMoney(amount) : null
       if (single && (value === null || value <= 0)) throw new Error('Informe o valor pago.')
       if (single && value! > single.balance) throw new Error(`O saldo deste título é ${formatBRL(single.balance)}.`)
-      if (date > todayBR()) throw new Error('A data do pagamento não pode ser no futuro.')
+      const perDue = !single && dateMode === 'vencimento'
+      if (!perDue && date > todayBR()) throw new Error('A data do pagamento não pode ser no futuro.')
       const isPartner = payer !== 'empresa'
-      await pay((items ?? []).map((p) => ({ payable_id: p.id, amount: single ? value! : p.balance })),
+      await pay((items ?? []).map((p) => ({ payable_id: p.id, amount: single ? value! : p.balance, paid_on: perDue ? paidOnDue(p.due_date) : undefined })),
         { paid_on: date, payer: isPartner ? 'socio' : 'empresa', partner_id: isPartner ? payer : null, method: method || null, notes: notes.trim() || null })
       return isPartner ? partners.find((p) => p.id === payer)?.name : null
     },
@@ -292,7 +294,21 @@ function PayModal({ items, partners, onClose, onDone }: { items: Payable[] | nul
           <p className="rounded-md bg-sunk px-3 py-2">Cada título será quitado pelo saldo. Total: <strong>{formatBRL(total)}</strong></p>
         )}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Data do pagamento" htmlFor="pay_date"><Input id="pay_date" type="date" max={todayBR()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          {single ? (
+            <Field label="Data do pagamento" htmlFor="pay_date"><Input id="pay_date" type="date" max={todayBR()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          ) : (
+            <fieldset className="flex flex-col gap-1.5">
+              <legend className="mb-1 text-sm font-medium">Data do pagamento</legend>
+              <label className="flex items-center gap-2"><input type="radio" name="pay_date_mode" className="accent-accent" checked={dateMode === 'vencimento'} onChange={() => setDateMode('vencimento')} />
+                No vencimento de cada título</label>
+              <label className="flex items-center gap-2"><input type="radio" name="pay_date_mode" className="accent-accent" checked={dateMode === 'mesma'} onChange={() => setDateMode('mesma')} />
+                Mesma data para todos
+                {dateMode === 'mesma' && <Input aria-label="Data do pagamento" type="date" className="h-8 w-40" max={todayBR()} value={date} onChange={(e) => setDate(e.target.value)} />}</label>
+              {dateMode === 'vencimento' && (items ?? []).some((p) => p.due_date > todayBR()) && (
+                <span className="text-xs text-muted">Títulos que ainda vão vencer ficam com a data de hoje.</span>
+              )}
+            </fieldset>
+          )}
           {single && <Field label="Valor pago (R$)" htmlFor="pay_amount" hint="Menor que o saldo = pagamento parcial">
             <Input id="pay_amount" inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} /></Field>}
           <Field label="Quem pagou" htmlFor="pay_payer" hint={payer !== 'empresa' ? 'Fica registrado como dinheiro a devolver para o sócio.' : undefined}>
