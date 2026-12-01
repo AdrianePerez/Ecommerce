@@ -154,13 +154,21 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
                         <td className="min-w-72 px-3 py-2">
                           {t.status === 'pendente' ? (
                             <div className="flex flex-col gap-1.5">
-                              {sug.map((s, i) => (
-                                <div key={i} className="flex items-center gap-2 rounded-md border border-accent/30 bg-accent-soft/50 px-2 py-1 text-xs">
-                                  <span className="min-w-0 flex-1">{describeSuggestion(s)}</span>
-                                  <Button size="sm" variant={i === 0 ? 'primary' : 'secondary'} loading={quick.isPending && quick.variables?.tx.id === t.id && quick.variables.s === s}
-                                    onClick={() => quick.mutate({ tx: t, s })}><Check className="size-3.5" aria-hidden /> Confirmar</Button>
+                              {sug[0] && (
+                                <div className="flex items-center gap-2 rounded-md border border-accent/30 bg-accent-soft/50 px-2 py-1 text-xs">
+                                  <span className="min-w-0 flex-1"><span className="block text-[11px] text-muted">Mais provável:</span>{describeSuggestion(sug[0])}</span>
+                                  <Button size="sm" variant="primary" loading={quick.isPending && quick.variables?.tx.id === t.id && quick.variables.s === sug[0]}
+                                    onClick={() => quick.mutate({ tx: t, s: sug[0] })}><Check className="size-3.5" aria-hidden /> Confirmar</Button>
                                 </div>
-                              ))}
+                              )}
+                              {sug.length > 1 && (
+                                <div className="text-xs text-muted">Ou é:{' '}
+                                  {sug.slice(1).map((s, i) => (
+                                    <button key={i} className="mr-2 text-accent hover:underline" onClick={() => confirm('Conciliar com esta opção?') && quick.mutate({ tx: t, s })}>
+                                      {shortSuggestion(s)}</button>
+                                  ))}
+                                </div>
+                              )}
                               <div><Button size="sm" variant="ghost" onClick={() => setActing(t)}>{sug.length ? 'Outra opção…' : 'Conciliar…'}</Button></div>
                             </div>
                           ) : (
@@ -225,6 +233,16 @@ function describeSuggestion(s: Suggestion) {
   }
   if (s.kind === 'baixa_existente') return <>É a baixa já lançada de <strong>{s.payment.supplier ?? s.payment.description}</strong> em {fmtDay(s.payment.paid_on)}</>
   return <>{s.kind === 'devolucao_socio' ? 'Devolução para' : 'Aporte de'} <strong>{s.partner.name}</strong>{s.kind === 'devolucao_socio' ? ` (deve ${formatBRL(s.partner.balance)})` : ''}</>
+}
+
+/** Versão curta para as alternativas (ex.: parcela 1/5, vence 26/10). */
+function shortSuggestion(s: Suggestion) {
+  if (s.kind === 'pagamento_titulo') {
+    const p = s.payable
+    return `${p.installment_count && p.installment_count > 1 ? `parc. ${p.installment_no}/${p.installment_count}` : p.supplier_trade_name || p.supplier_name || p.description}, vence ${fmtDay(p.due_date).slice(0, 5)}`
+  }
+  if (s.kind === 'baixa_existente') return `baixa de ${fmtDay(s.payment.paid_on).slice(0, 5)}`
+  return `${s.kind === 'devolucao_socio' ? 'devolução' : 'aporte'} ${s.partner.name}`
 }
 
 function Stat({ label, value, hint, tone }: { label: string; value: string; hint?: string; tone?: 'good' | 'bad' | 'warn' }) {
