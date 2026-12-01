@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, Check, FileUp, Undo2 } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { AlertTriangle, Check, FileUp, Search, Undo2 } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Badge, Button, Card, EmptyState, ErrorState, Field, Input, Modal, Select, Spinner, cn } from '@/components/ui'
 import { useToast } from '@/components/ui/toast'
 import { formatBRL } from '@/lib/format'
@@ -9,11 +9,12 @@ import { readFirstSheet } from '@/lib/xlsx'
 import { listSuppliers } from '@/modules/settings/api'
 import {
   daysBetween, fmtDay, importBankStatement, listBankAccounts, listBankTransactions, listCompanyPayments, listPartners, listPayables,
-  reconcile, unreconcile, type BankTx, type LinkKind, type Partner, type Payable,
+  reconcile, reconcileMany, unreconcile, type BankTx, type LinkKind, type Partner, type Payable,
 } from './api'
 import { AUTO_CATEGORIES, CATEGORY_LABEL, parseStatementRows, splitCsv, type StatementResult } from './bankStatement'
 import { suggest, type CompanyPayment, type Suggestion } from './reconcile'
 
+const normText = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const MONTH = ['janeiro', 'fevereiro', 'março', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro']
 const monthLabel = (k: string) => `${MONTH[Number(k.slice(5, 7)) - 1]} de ${k.slice(0, 4)}`
 const LINK_LABEL: Record<LinkKind, string> = {
@@ -32,12 +33,18 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
   const partners = useQuery({ queryKey: ['partners'], queryFn: listPartners })
   const [preview, setPreview] = useState<{ name: string; result: StatementResult } | null>(null)
   const [acting, setActing] = useState<BankTx | null>(null)
+  const [q, setQ] = useState('')
+  const [tipo, setTipo] = useState('')
+  const [sinal, setSinal] = useState('')
+  const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [bulk, setBulk] = useState<'despesa' | 'ignorado' | null>(null)
+  useEffect(() => { setSelected(new Set()) }, [q, tipo, sinal, view, month])
   const fileRef = useRef<HTMLInputElement>(null)
 
   const all = txs.data ?? []
   const months = useMemo(() => [...new Set(all.map((t) => t.posted_on.slice(0, 7)))].sort().reverse(), [all])
-  const m = month && months.includes(month) ? month : months[0] ?? ''
-  const inMonth = all.filter((t) => t.posted_on.startsWith(m))
+  const m = month === 'todos' || (month && months.includes(month)) ? month : months[0] ?? ''
+  const inMonth = m === 'todos' ? all : all.filter((t) => t.posted_on.startsWith(m))
   const linkedPayments = new Set(all.map((t) => t.payment_id).filter(Boolean))
   const freePayments = (payments.data ?? []).filter((p) => !linkedPayments.has(p.id))
   const openPayables = (payables.data ?? []).filter((p) => p.balance > 0 && p.status !== 'cancelado')
@@ -72,6 +79,12 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
     onSuccess: () => { invalidate(); toast('Conciliado.') },
     onError: (e: Error) => toast(friendlyDbError(e), 'bad'),
   })
+  const bulkRun = useMutation({
+    mutationFn: ({ kind, description, supplierId, notes }: { kind: 'automatico' | 'ignorado' | 'despesa'; description?: string; supplierId?: string | null; notes?: string }) =>
+      reconcileMany(chosen.map((t) => t.id), kind, { description, supplierId, notes }),
+    onSuccess: (n) => { setSelected(new Set()); setBulk(null); invalidate(); toast(`${n} ${n === 1 ? 'lançamento conciliado' : 'lançamentos conciliados'}.`) },
+    onError: (e: Error) => toast(friendlyDbError(e), 'bad'),
+  })
   const undo = useMutation({ mutationFn: unreconcile, onSuccess: () => { invalidate(); toast('Conciliação desfeita.') }, onError: (e: Error) => toast(friendlyDbError(e), 'bad') })
 
   if (accounts.isPending || (account && txs.isPending)) return <Spinner />
@@ -83,6 +96,7 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
       {months.length > 0 && (
         <Select aria-label="Mês" className="w-56" value={m} onChange={(e) => setMonth(e.target.value)}>
           {months.map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}
+          <option value="todos">Todos os meses</option>
         </Select>
       )}
       <span className="text-sm text-muted">Conta: {account?.name}</span>
@@ -111,7 +125,13 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
   }, {})).sort((a, b) => Math.abs(b[1].in + b[1].out) - Math.abs(a[1].in + a[1].out))
   // baixas da empresa no mês sem saída no extrato
   const orphan = (payments.data ?? []).filter((p) => p.paid_on.startsWith(m) && !linkedPayments.has(p.id))
-  const list = inMonth.filter((t) => view === 'todos' ? true : view === 'conciliados' ? t.status !== 'pendente' && t.link_kind !== 'automatico' : t.status === 'pendente')
+  const byView = inMonth.filter((t) => view === 'todos' ? true : view === 'conciliados' ? t.status !== 'pendente' : t.status === 'pendente')
+  const types = [...byView.reduce((acc, t) => acc.set(t.description, (acc.get(t.description) ?? 0) + 1), new Map<string, number>())].sort((a, b) => b[1] - a[1])
+  const qWords = normText(q).split(/\s+/).filter(Boolean)
+  const list = byView.filter((t) => (!tipo || t.description === tipo) && (!sinal || (sinal === 'saida' ? t.amount < 0 : t.amount > 0))
+    && (!qWords.length || qWords.every((w) => normText(`${t.description} ${t.reference ?? ''} ${t.amount.toFixed(2).replace('.', ',')}`).includes(w))))
+  const selectable = list.filter((t) => t.status === 'pendente')
+  const chosen = selectable.filter((t) => selected.has(t.id))
 
   return (
     <>
@@ -132,19 +152,54 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
                 className={cn('rounded-full border px-3 py-1 text-xs', (view || '') === k ? 'border-accent bg-accent-soft font-medium text-ink' : 'border-line bg-surface text-muted hover:text-ink')}>{l}</button>
             ))}
           </div>
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <div className="relative w-64">
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted" aria-hidden />
+              <Input aria-label="Buscar lançamento" className="pl-9" placeholder="Buscar descrição, valor, código…" value={q} onChange={(e) => setQ(e.target.value)} />
+            </div>
+            <Select aria-label="Tipo de lançamento" className="w-72" value={tipo} onChange={(e) => setTipo(e.target.value)}>
+              <option value="">Todos os tipos de lançamento</option>
+              {types.map(([d, n]) => <option key={d} value={d}>{d.length > 60 ? `${d.slice(0, 60)}…` : d} ({n})</option>)}
+            </Select>
+            <Select aria-label="Entradas ou saídas" className="w-40" value={sinal} onChange={(e) => setSinal(e.target.value)}>
+              <option value="">Entradas e saídas</option>
+              <option value="saida">Só saídas</option>
+              <option value="entrada">Só entradas</option>
+            </Select>
+            {(q || tipo || sinal) && <button className="text-xs text-muted hover:text-ink" onClick={() => { setQ(''); setTipo(''); setSinal('') }}>Limpar filtros</button>}
+            {list.length > 0 && <span className="ml-auto text-xs text-muted">{list.length} lançamentos · {formatBRL(list.reduce((a, t) => a + t.amount, 0))}</span>}
+          </div>
+          {chosen.length > 0 && (
+            <div className="mb-2 flex flex-wrap items-center gap-2 rounded-lg border border-accent/40 bg-accent-soft/60 px-3 py-2 text-sm">
+              <span><strong>{chosen.length}</strong> selecionado(s) · {formatBRL(chosen.reduce((a, t) => a + t.amount, 0))}</span>
+              <span className="text-xs text-muted">Conciliar como:</span>
+              <Button size="sm" variant="primary" loading={bulkRun.isPending && bulkRun.variables?.kind === 'automatico'}
+                onClick={() => confirm(`Marcar ${chosen.length} lançamento(s) como movimentação do Mercado Livre / Mercado Pago (automático)?`) && bulkRun.mutate({ kind: 'automatico' })}>
+                Movimentação ML / Mercado Pago</Button>
+              <Button size="sm" disabled={chosen.some((t) => t.amount > 0)} title={chosen.some((t) => t.amount > 0) ? 'Despesa só para saídas' : undefined} onClick={() => setBulk('despesa')}>Despesa</Button>
+              <Button size="sm" onClick={() => setBulk('ignorado')}>Ignorar</Button>
+              <button className="ml-auto text-xs text-muted hover:text-ink" onClick={() => setSelected(new Set())}>Limpar seleção</button>
+            </div>
+          )}
           {!list.length ? (
-            <EmptyState title={view ? 'Nada aqui' : 'Tudo conferido neste mês'} description={view ? 'Nenhum lançamento nesta visão.' : 'Todas as saídas e entradas do extrato estão ligadas a títulos, sócios ou despesas.'} />
+            <EmptyState title={view || q || tipo || sinal ? 'Nada aqui' : 'Tudo conferido neste mês'} description={view ? 'Nenhum lançamento nesta visão.' : 'Todas as saídas e entradas do extrato estão ligadas a títulos, sócios ou despesas.'} />
           ) : (
             <div className="overflow-x-auto rounded-lg border border-line bg-surface">
               <table className="w-full text-sm [&_td.tabular]:whitespace-nowrap">
                 <thead className="bg-sunk text-left text-xs text-muted">
-                  <tr><th className="px-3 py-2 font-medium">Data</th><th className="px-3 py-2 font-medium">Lançamento</th><th className="px-3 py-2 text-right font-medium">Valor</th><th className="px-3 py-2 font-medium">O que é</th></tr>
+                  <tr><th className="w-10 px-3 py-2">
+                    <input type="checkbox" className="size-4 accent-accent" aria-label="Selecionar todos os filtrados" disabled={!selectable.length}
+                      checked={selectable.length > 0 && selectable.every((t) => selected.has(t.id))}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(selectable.map((t) => t.id)) : new Set())} />
+                  </th><th className="px-3 py-2 font-medium">Data</th><th className="px-3 py-2 font-medium">Lançamento</th><th className="px-3 py-2 text-right font-medium">Valor</th><th className="px-3 py-2 font-medium">O que é</th></tr>
                 </thead>
                 <tbody>
                   {list.map((t) => {
                     const sug = t.status === 'pendente' ? suggest(t, ctx) : []
                     return (
                       <tr key={t.id} className="border-t border-line align-top">
+                        <td className="px-3 py-2">{t.status === 'pendente' && <input type="checkbox" className="size-4 accent-accent" aria-label="Selecionar"
+                          checked={selected.has(t.id)} onChange={(e) => setSelected((s) => { const n = new Set(s); if (e.target.checked) n.add(t.id); else n.delete(t.id); return n })} />}</td>
                         <td className="tabular px-3 py-2">{fmtDay(t.posted_on)}</td>
                         <td className="max-w-96 px-3 py-2">
                           <div className="font-medium">{t.description}</div>
@@ -175,7 +230,7 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
                             <div className="flex items-center gap-2 text-xs">
                               <Badge tone={t.status === 'ignorado' ? 'neutral' : 'good'}>{LINK_LABEL[t.link_kind!]}</Badge>
                               <span className="text-muted">{t.notes}</span>
-                              {t.link_kind !== 'automatico' && (
+                              {(
                                 <Button size="sm" variant="ghost" className="ml-auto" loading={undo.isPending && undo.variables === t.id}
                                   onClick={() => confirm('Desfazer esta conciliação? O que ela criou (baixa, despesa ou lançamento do sócio) será apagado.') && undo.mutate(t.id)}>
                                   <Undo2 className="size-3.5" aria-hidden /> Desfazer</Button>
@@ -219,6 +274,8 @@ export function ReconciliationTab({ month, setMonth, view, setView }: { month: s
         </div>
       </div>
 
+      <BulkModal kind={bulk} count={chosen.length} total={chosen.reduce((a, t) => a + t.amount, 0)} loading={bulkRun.isPending}
+        onClose={() => setBulk(null)} onConfirm={(o) => bulkRun.mutate({ kind: bulk!, ...o })} />
       <ActionModal tx={acting} ctx={ctx} onClose={() => setActing(null)} onDone={() => { setActing(null); invalidate() }} />
       {importModal}
     </>
@@ -372,6 +429,44 @@ function ActionModal({ tx, ctx, onClose, onDone }: { tx: BankTx | null; ctx: Ctx
           {kind === 'ignorado' && <Field label="Motivo (opcional)" htmlFor="ac_notes"><Input id="ac_notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: transferência para a conta do banco" /></Field>}
         </div>
       )}
+    </Modal>
+  )
+}
+
+function BulkModal({ kind, count, total, loading, onClose, onConfirm }: {
+  kind: 'despesa' | 'ignorado' | null; count: number; total: number; loading: boolean; onClose: () => void
+  onConfirm: (o: { description?: string; supplierId?: string | null; notes?: string }) => void
+}) {
+  const suppliers = useQuery({ queryKey: ['suppliers'], queryFn: () => listSuppliers(), enabled: kind === 'despesa' })
+  const [desc, setDesc] = useState('')
+  const [supplierId, setSupplierId] = useState('')
+  const [notes, setNotes] = useState('')
+  const [open, setOpen] = useState<string | null>(null)
+  if (kind && open !== kind) { setOpen(kind); setDesc(''); setSupplierId(''); setNotes('') }
+  if (!kind && open) setOpen(null)
+  return (
+    <Modal open={!!kind} onClose={onClose} title={kind === 'despesa' ? `Lançar ${count} despesas` : `Ignorar ${count} lançamentos`}
+      footer={<><Button variant="ghost" onClick={onClose}>Cancelar</Button>
+        <Button variant="primary" loading={loading} onClick={() => onConfirm(kind === 'despesa' ? { description: desc.trim() || undefined, supplierId: supplierId || null } : { notes: notes.trim() || undefined })}>Confirmar</Button></>}>
+      <div className="flex flex-col gap-3 text-sm">
+        <p className="rounded-md bg-sunk px-3 py-2">{count} lançamento(s) · total {formatBRL(total)}</p>
+        {kind === 'despesa' ? (
+          <>
+            <p className="text-muted">Cada lançamento vira uma despesa já paga pela empresa, na data do extrato.</p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Descrição (opcional)" htmlFor="bk_desc" hint="Em branco: usa a descrição de cada lançamento"><Input id="bk_desc" value={desc} onChange={(e) => setDesc(e.target.value)} placeholder="ex.: Correios, Assinatura" /></Field>
+              <Field label="Fornecedor (opcional)" htmlFor="bk_sup">
+                <Select id="bk_sup" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+                  <option value="">—</option>
+                  {(suppliers.data ?? []).map((s) => <option key={s.id} value={s.id}>{s.trade_name || s.name}</option>)}
+                </Select>
+              </Field>
+            </div>
+          </>
+        ) : (
+          <Field label="Motivo (opcional)" htmlFor="bk_notes"><Input id="bk_notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="ex.: transferência entre contas" /></Field>
+        )}
+      </div>
     </Modal>
   )
 }

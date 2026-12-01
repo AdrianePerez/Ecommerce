@@ -81,3 +81,19 @@ describe('sugestões de conciliação', () => {
     expect(suggest({ posted_on: '2026-01-21', amount: -300, description: 'Pagamento de boleto' }, ctx)[0]).toMatchObject({ kind: 'baixa_existente' })
   })
 })
+
+describe('regras novas do Mercado Pago', () => {
+  it('reservas, reembolsos e cancelamento de liberação são automáticos; nome do cliente sai', async () => {
+    expect(categorize('Reserva por vendas Dualshop', -4.37, new Set(), null)).toBe('reserva_mp')
+    expect(categorize('Dinheiro reservado Dualshop', -500, new Set(), null)).toBe('reserva_mp')
+    expect(categorize('Dinheiro retirado Dualshop', 878.47, new Set(), null)).toBe('reserva_mp')
+    expect(categorize('Reembolso', 86.87, new Set(), null)).toBe('reclamacao_ml')
+    expect(categorize('Cancelamento de liberação de dinheiro Venda no Mercado Livre', -35.24, new Set(), null)).toBe('repasse_ml')
+    expect(categorize('Dinheiro recebido Pagamento pelo Programa de Proteção do Mercado Envios Full', 100, new Set(), null)).toBe('reclamacao_ml')
+    expect(categorize('Pagamento DLOCAL', -28.49, new Set(), null)).toBe('pagamento')
+    const r = await parseStatementRows(splitCsv('RELEASE_DATE;TRANSACTION_TYPE;REFERENCE_ID;TRANSACTION_NET_AMOUNT;PARTIAL_BALANCE\n03-07-2026;Reembolso Envío cancelado a Maria da Silva;1;48,30;100,00\n'))
+    expect(r.rows[0].description).toBe('Reembolso Envío cancelado (cliente)')
+    const r2 = await parseStatementRows(splitCsv('RELEASE_DATE;TRANSACTION_TYPE;REFERENCE_ID;TRANSACTION_NET_AMOUNT;PARTIAL_BALANCE\n03-07-2026;Reembolso de dinheiro Envío cancelado a João Souza;1;48,30;100,00\n'))
+    expect(r2.rows[0].description).toBe('Reembolso de dinheiro Envío cancelado (cliente)')
+  })
+})

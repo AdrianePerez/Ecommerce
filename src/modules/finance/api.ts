@@ -213,6 +213,17 @@ export async function reconcile(txId: string, kind: LinkKind, o: { payableId?: s
   })
   if (error) throw error
 }
+export async function reconcileMany(ids: string[], kind: 'automatico' | 'ignorado' | 'despesa', o: { description?: string; supplierId?: string | null; notes?: string } = {}): Promise<number> {
+  let total = 0
+  for (let i = 0; i < ids.length; i += 500) {
+    const { data, error } = await supabase.rpc('reconcile_bank_transactions', {
+      p_ids: ids.slice(i, i + 500), p_kind: kind, p_description: o.description ?? null, p_supplier_id: o.supplierId ?? null, p_notes: o.notes ?? null,
+    })
+    if (error) throw error
+    total += data as number
+  }
+  return total
+}
 export async function unreconcile(txId: string) {
   const { error } = await supabase.rpc('unreconcile_bank_transaction', { p_tx: txId })
   if (error) throw error

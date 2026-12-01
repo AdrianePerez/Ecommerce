@@ -71,6 +71,7 @@ As migrações ficam em `supabase/migrations/` e são aplicadas em ordem:
 18. `20261127100000_sales_match_ean_prefix.sql` + `…100100_sales_match_ean_prefix_privileges.sql` — SKU que começa com o EAN (ex.: `EAN-AZ`) liga pelo EAN; `rematch_sales` revisa vendas sem produto.
 19. `20261201090000_finance.sql` + `…090100_finance_privileges.sql` — Financeiro: contas a pagar (duplicatas da NF-e e manuais), pagamentos (empresa ou sócio) e conta corrente dos sócios.
 20. `20261201150000_bank_reconciliation.sql` + `…150100_bank_reconciliation_privileges.sql` — conciliação bancária (extrato do Mercado Pago).
+21. `20261201200000_bank_reconciliation_bulk.sql` + `…200100_bank_reconciliation_bulk_privileges.sql` — conciliação em massa; reservas e reembolsos do Mercado Pago automáticos.
 
 ### Edge Functions
 

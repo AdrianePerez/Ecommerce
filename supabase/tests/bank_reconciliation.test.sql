@@ -70,6 +70,22 @@ do $$ declare acc uuid; r jsonb; t_pay uuid; t_exp uuid; t_dev uuid; t_apo uuid;
   exception when check_violation then null; end;
   raise notice 'OK  entrada do sócio vira aporte e PIX para o sócio vira devolução (com as travas do saldo)';
 
+  -- em massa
+  r := public.import_bank_statement(acc, jsonb_build_array(
+    jsonb_build_object('fingerprint', fp || '6', 'posted_on', '2026-01-25', 'description', 'Reserva por vendas Dualshop', 'amount', -4.37, 'category', 'reserva_mp'),
+    jsonb_build_object('fingerprint', fp || '7', 'posted_on', '2026-01-25', 'description', 'Pagamento DLOCAL', 'amount', -28.49, 'category', 'pagamento'),
+    jsonb_build_object('fingerprint', fp || '8', 'posted_on', '2026-01-26', 'description', 'Pagamento DLOCAL', 'amount', -28.49, 'category', 'pagamento')));
+  if (select status from public.bank_transactions where fingerprint = fp || '6') <> 'conciliado' then raise exception 'FALHOU: reserva automática'; end if;
+  if public.reconcile_bank_transactions(array(select id from public.bank_transactions where fingerprint in (fp || '7', fp || '8')), 'despesa', p_description => 'Assinatura DLOCAL') <> 2 then
+    raise exception 'FALHOU: despesa em massa (quantidade)';
+  end if;
+  if (select count(*) from public.payables_overview where description = 'Assinatura DLOCAL' and status = 'pago') <> 2 then raise exception 'FALHOU: despesa em massa'; end if;
+  begin
+    perform public.reconcile_bank_transactions(array[t_auto], 'pagamento_titulo');
+    raise exception 'FALHOU: massa com tipo não permitido';
+  exception when invalid_parameter_value then null; end;
+  raise notice 'OK  conciliação em massa (despesa, ignorar, automático); reservas do Mercado Pago automáticas';
+
   begin
     update public.bank_transactions set status = 'ignorado', link_kind = 'ignorado' where id = t_auto;
     raise exception 'FALHOU: alterou extrato direto';

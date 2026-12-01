@@ -2,13 +2,13 @@
 // Colunas: RELEASE_DATE; TRANSACTION_TYPE; REFERENCE_ID; TRANSACTION_NET_AMOUNT; PARTIAL_BALANCE
 import type { Cell } from '@/lib/xlsx'
 
-export type BankCategory = 'repasse_ml' | 'reclamacao_ml' | 'bonus_ml' | 'recebimento' | 'pagamento' | 'transferencia' | 'tarifa' | 'outro'
+export type BankCategory = 'repasse_ml' | 'reclamacao_ml' | 'bonus_ml' | 'recebimento' | 'reserva_mp' | 'pagamento' | 'transferencia' | 'tarifa' | 'outro'
 export const CATEGORY_LABEL: Record<BankCategory, string> = {
   repasse_ml: 'Vendas ML (liberação)', reclamacao_ml: 'Reclamações/devoluções ML', bonus_ml: 'Bônus de envio ML',
-  recebimento: 'Recebimentos PIX (clientes)', pagamento: 'Pagamentos', transferencia: 'Transferências PIX', tarifa: 'Tarifas', outro: 'Outros',
+  recebimento: 'Recebimentos PIX (clientes)', reserva_mp: 'Reservas no Mercado Pago', pagamento: 'Pagamentos', transferencia: 'Transferências PIX', tarifa: 'Tarifas', outro: 'Outros',
 }
 /** Categorias que entram conciliadas sozinhas (movimentação do ML e recebimentos de clientes). */
-export const AUTO_CATEGORIES: BankCategory[] = ['repasse_ml', 'reclamacao_ml', 'bonus_ml', 'recebimento']
+export const AUTO_CATEGORIES: BankCategory[] = ['repasse_ml', 'reclamacao_ml', 'bonus_ml', 'recebimento', 'reserva_mp']
 
 export type BankRow = {
   fingerprint: string
@@ -40,8 +40,9 @@ const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCa
 
 export function categorize(desc: string, amount: number, refsWithClaim: Set<string>, ref: string | null): BankCategory {
   const d = norm(desc)
-  if (d.startsWith('liberacao de dinheiro')) return 'repasse_ml'
-  if (/reclamac|dinheiro retido|devolucoes/.test(d)) return 'reclamacao_ml'
+  if (d.startsWith('liberacao de dinheiro') || d.startsWith('cancelamento de liberacao')) return 'repasse_ml'
+  if (/^(reserva por vendas|dinheiro reservado|dinheiro retirado)/.test(d)) return 'reserva_mp'
+  if (/reclamac|dinheiro retido|devolucoes|programa de protecao/.test(d) || d.startsWith('reembolso')) return 'reclamacao_ml'
   if (d.startsWith('entrada de dinheiro') && ref && refsWithClaim.has(ref)) return 'reclamacao_ml'
   if (d.startsWith('bonus por envio')) return 'bonus_ml'
   if (/tarifa|taxa de/.test(d)) return 'tarifa'
@@ -55,6 +56,8 @@ export function categorize(desc: string, amount: number, refsWithClaim: Set<stri
 export function safeDescription(desc: string, category: BankCategory): string {
   const d = desc.replace(/\s+/g, ' ').trim()
   if (category === 'recebimento') return d.replace(/^(Pagamento com Código QR Pix|Pagamento com QR Pix|Pagamento)\b.*$/i, '$1 (cliente)')
+  // "Reembolso Envio cancelado a <nome do cliente>"
+  if (/^Reembolso.*Env[ií]o cancelado\s+(a|para)\s+/i.test(d)) return d.replace(/^(Reembolso.*?Env[ií]o cancelado)\s+(a|para)\s+.*$/i, '$1 (cliente)')
   return d.slice(0, 300)
 }
 
